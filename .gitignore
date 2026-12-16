@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Generated data (rebuilt by pipelines; never committed)
+*.parquet
+site/src/data/
+.cache/
+
+# Site build
+site/node_modules/
+site/dist/
+site/src/.observablehq/cache/
