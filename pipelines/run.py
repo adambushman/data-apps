@@ -6,7 +6,7 @@ import time
 
 # Register each pipeline here: name -> module exposing run().
 PIPELINES = {
-    "hello": "pipelines.hello",
+    "nba_team_games": "pipelines.nba_team_games",
 }
 
 
