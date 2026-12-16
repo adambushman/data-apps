@@ -12,6 +12,14 @@ toc: false
   .filters form { width: auto; }
   .key { display: inline-flex; gap: 1rem; font: 13px var(--sans-serif); color: var(--theme-foreground-muted); }
   .key i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 0.35rem; vertical-align: -1px; }
+  .rank-table { overflow-x: auto; }
+  .rank-table table { width: 100%; max-width: none; font: 13px var(--sans-serif); font-variant-numeric: tabular-nums; }
+  .rank-table th { cursor: pointer; user-select: none; white-space: nowrap; position: sticky; top: 0; background: var(--theme-background-alt); }
+  .rank-table th:first-child { cursor: default; }
+  .rank-table .num { text-align: right; }
+  .rank-table td.rank { color: var(--theme-foreground-muted); width: 2.5em; }
+  .rank-table tr.picked td { font-weight: 700; background: var(--theme-background); }
+  .rank-table td, .rank-table th { padding: 4px 8px; white-space: nowrap; }
 </style>
 
 # NBA True Shooting Advantage
@@ -121,7 +129,7 @@ display(resize((width) => chart(width)));
 <div class="card">
 
 <h2>Per-game advantages by team</h2>
-<h3>Averages over the filtered games · click a column to sort</h3>
+<h3>Averages over the filtered games · click a column to sort · <b>#</b> = rank on ${columns.find((c) => c.key === sortState.rankKey).label} (1 = best)</h3>
 
 ```js
 const abbrOf = new Map(games.map((d) => [d.team_name, d.team]));
@@ -134,7 +142,9 @@ const rows = d3
       const w = v.filter((d) => d.win).length;
       return {
         gp: v.length,
-        record: `${w}–${v.length - w}`,
+        w,
+        l: v.length - w,
+        win_pct: w / v.length,
         ts_adv: d3.mean(v, (d) => d.ts_adv),
         tsa_adv: d3.mean(v, (d) => d.tsa_adv),
         ts: (sum("pts") / (2 * sum("tsa"))) * 100,
@@ -144,37 +154,53 @@ const rows = d3
     (d) => d.team_name
   )
   .map(([team_name, s]) => ({team_name, abbr: abbrOf.get(team_name), ...s}));
+```
 
-display(
-  Inputs.table(rows, {
-    select: false,
-    rows: 31,
-    sort: "ts_adv",
-    reverse: true,
-    columns: [narrow ? "abbr" : "team_name", "gp", "record", "ts_adv", "tsa_adv", "ts", "opp_ts"],
-    layout: narrow ? "auto" : "fixed",
-    header: {
-      team_name: "Team",
-      abbr: "Team",
-      gp: "GP",
-      record: "W–L",
-      ts_adv: "TS% adv",
-      tsa_adv: "TSA adv",
-      ts: "TS%",
-      opp_ts: "Opp TS%"
-    },
-    format: {
-      team_name: (t) => (t === team ? html`<strong>▶ ${t}</strong>` : t),
-      abbr: (a) => (a === abbrOf.get(team) ? html`<strong>▶ ${a}</strong>` : a),
-      ts_adv: signed(1),
-      tsa_adv: signed(1),
-      ts: (x) => x.toFixed(1),
-      opp_ts: (x) => x.toFixed(1)
-    },
-    align: {record: "right"},
-    width: narrow ? {} : {team_name: 190}
-  })
-);
+```js
+// better: which direction ranks first. Columns without one (Team, GP) sort but don't re-rank.
+const columns = [
+  {key: "team_name", label: "Team", text: true},
+  {key: "gp", label: "GP", format: (d) => d.gp},
+  {key: "win_pct", label: "W–L", better: "high", format: (d) => `${d.w}–${d.l}`},
+  {key: "ts_adv", label: "TS% adv", better: "high", format: (d) => signed(1)(d.ts_adv)},
+  {key: "tsa_adv", label: "TSA adv", better: "high", format: (d) => signed(1)(d.tsa_adv)},
+  {key: "ts", label: "TS%", better: "high", format: (d) => d.ts.toFixed(1)},
+  {key: "opp_ts", label: "Opp TS%", better: "low", format: (d) => d.opp_ts.toFixed(1)}
+];
+const sortState = Mutable({key: "ts_adv", desc: true, rankKey: "ts_adv"});
+const sortBy = (col) => {
+  const s = sortState.value;
+  const desc = s.key === col.key ? !s.desc : col.text ? false : col.better !== "low";
+  sortState.value = {key: col.key, desc, rankKey: col.better ? col.key : s.rankKey};
+};
+```
+
+```js
+// Competition ranking (ties share a rank) on the rank metric, best = 1.
+const rankCol = columns.find((c) => c.key === sortState.rankKey);
+const rankSign = rankCol.better === "low" ? 1 : -1;
+const byBest = d3.sort(rows, (d) => rankSign * d[rankCol.key]);
+const rank = new Map();
+byBest.forEach((d, i) => rank.set(d.team_name, i > 0 && byBest[i - 1][rankCol.key] === d[rankCol.key] ? rank.get(byBest[i - 1].team_name) : i + 1));
+
+const sorted = d3.sort(rows, (a, b) => {
+  const k = sortState.key;
+  const c = typeof a[k] === "string" ? a[k].localeCompare(b[k]) : a[k] - b[k];
+  return (sortState.desc ? -c : c) || a.team_name.localeCompare(b.team_name);
+});
+const arrow = (c) => (c.key === sortState.key ? (sortState.desc ? " ▾" : " ▴") : "");
+
+display(html`<div class="rank-table"><table>
+  <thead><tr>
+    <th class="num">#</th>
+    ${columns.map((c) => html`<th class=${c.text ? "" : "num"} onclick=${() => sortBy(c)}>${c.label}${arrow(c)}</th>`)}
+  </tr></thead>
+  <tbody>${sorted.map((d) => html`<tr class=${d.team_name === team ? "picked" : ""}>
+    <td class="num rank">${rank.get(d.team_name)}</td>
+    <td>${d.team_name === team ? "▶ " : ""}${narrow ? d.abbr : d.team_name}</td>
+    ${columns.slice(1).map((c) => html`<td class="num">${c.format(d)}</td>`)}
+  </tr>`)}</tbody>
+</table></div>`);
 ```
 
 </div>
